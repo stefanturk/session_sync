@@ -293,6 +293,12 @@ class ProjectPane(QWidget):
         self.pull_button = QPushButton()
         self.review_button = QPushButton()
         self.push_button = QPushButton()
+        self.revert_button = QPushButton("REVERT")
+        self.revert_button.setToolTip(
+            "Undo everything you changed since the version you are on, instead of pushing it.\n"
+            "Nothing is lost: your changes go to the trash folder."
+        )
+        self.revert_button.clicked.connect(self._revert_clicked)
         for button in self._buttons():
             button.setMinimumHeight(42)
             button.setCursor(Qt.PointingHandCursor)
@@ -315,14 +321,6 @@ class ProjectPane(QWidget):
         self.changes_hint.setStyleSheet(f"color: {theme.WARN};")
         heading.addWidget(self.changes_hint)
         heading.addStretch(1)
-        self.revert_button = QPushButton("Revert Changes…")
-        self.revert_button.setCursor(Qt.PointingHandCursor)
-        self.revert_button.setToolTip(
-            "Undo everything you changed since the version you are on, instead of pushing it.\n"
-            "Nothing is lost: your changes go to the trash folder."
-        )
-        self.revert_button.clicked.connect(self._revert_clicked)
-        heading.addWidget(self.revert_button)
         self.summary_label = QLabel()
         self.summary_label.setObjectName("summary")
         heading.addWidget(self.summary_label)
@@ -487,7 +485,6 @@ class ProjectPane(QWidget):
             self.changes.addTopLevelItem(item)
         self.changes.setVisible(bool(model.changes))
         self.nothing_changed.setVisible(not model.changes)
-        self.revert_button.setVisible(bool(model.changes))
         self.revert_button.setEnabled(bool(model.changes) and not self._busy)
 
         self.summary_label.setText(model.summary)
@@ -557,7 +554,6 @@ class ProjectPane(QWidget):
             self._say(message)
             for button in self._buttons():
                 button.setEnabled(False)
-            self.revert_button.setEnabled(False)
         elif self.snapshot is not None:
             self._show(self.snapshot)
 
@@ -571,8 +567,8 @@ class ProjectPane(QWidget):
             self._say("")
 
     def _buttons(self) -> tuple[QPushButton, ...]:
-        return (self.open_button, self.pull_button, self.review_button, self.push_button,
-                self.rescue_button)
+        return (self.open_button, self.pull_button, self.review_button, self.revert_button,
+                self.push_button, self.rescue_button)
 
     # --- actions ---------------------------------------------------------
 
