@@ -334,6 +334,28 @@ def history(project: Path = PROJECT_OPTION) -> None:
 
 
 @app.command()
+def revert(
+    yes: bool = typer.Option(False, "--yes", help="Do not ask first."),
+    keep_new: bool = typer.Option(False, "--keep-new", help="Leave files you added alone."),
+    project: Path = PROJECT_OPTION,
+) -> None:
+    """Undo everything changed here since your version. Nothing is pushed; changes go to the trash."""
+    repo = _open(project)
+    diff = repo.review()
+    if not diff.has_changes:
+        typer.echo("Nothing has changed.")
+        return
+    typer.echo(f"{len(diff.modified)} changed, {len(diff.deleted)} removed, {len(diff.added)} new.")
+    if not yes:
+        typer.confirm("Revert to your version? Changes go to the trash.", abort=True)
+    try:
+        result = repo.revert(remove_new=not keep_new)
+    except FileNotFoundError as exc:
+        _fail(exc)
+    typer.echo(f"Back to v{result.version}. Your changes are in {result.trash}.")
+
+
+@app.command()
 def restore(
     version: int = typer.Argument(..., help="The version to bring back."),
     to: Path = typer.Option(..., "--to", help="A NEW folder to build it in."),

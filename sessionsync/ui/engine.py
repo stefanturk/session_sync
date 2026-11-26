@@ -155,6 +155,10 @@ class Engine(QObject):
             lambda: self._repository().pull(replace_my_versions=replace_my_versions),
         )
 
+    @Slot(bool)
+    def revert(self, remove_new: bool) -> None:
+        self._run("revert", "Reverting…", lambda: self._repository().revert(remove_new=remove_new))
+
     @Slot()
     def catch_up(self) -> None:
         self._run("catch_up", "Saving your version and catching up…", lambda: self._repository().catch_up())

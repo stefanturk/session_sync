@@ -27,6 +27,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -87,6 +88,7 @@ class ProjectPane(QWidget):
     request_open_live = Signal()
     request_rescue = Signal()
     request_push = Signal(str)
+    request_revert = Signal(bool)
     request_pull = Signal(bool)
     request_review = Signal()
     request_history = Signal()
@@ -313,6 +315,14 @@ class ProjectPane(QWidget):
         self.changes_hint.setStyleSheet(f"color: {theme.WARN};")
         heading.addWidget(self.changes_hint)
         heading.addStretch(1)
+        self.revert_button = QPushButton("Revert Changes…")
+        self.revert_button.setCursor(Qt.PointingHandCursor)
+        self.revert_button.setToolTip(
+            "Undo everything you changed since the version you are on, instead of pushing it.\n"
+            "Nothing is lost: your changes go to the trash folder."
+        )
+        self.revert_button.clicked.connect(self._revert_clicked)
+        heading.addWidget(self.revert_button)
         self.summary_label = QLabel()
         self.summary_label.setObjectName("summary")
         heading.addWidget(self.summary_label)
@@ -351,6 +361,7 @@ class ProjectPane(QWidget):
         self.request_rescue.connect(self.engine.rescue)
         self.request_push.connect(self.engine.push)
         self.request_pull.connect(self.engine.pull)
+        self.request_revert.connect(self.engine.revert)
         self.request_review.connect(self.engine.review)
         self.request_history.connect(self.engine.history)
         self.request_restore.connect(self.engine.restore)
@@ -476,6 +487,8 @@ class ProjectPane(QWidget):
             self.changes.addTopLevelItem(item)
         self.changes.setVisible(bool(model.changes))
         self.nothing_changed.setVisible(not model.changes)
+        self.revert_button.setVisible(bool(model.changes))
+        self.revert_button.setEnabled(bool(model.changes) and not self._busy)
 
         self.summary_label.setText(model.summary)
         self.last_push_label.setText(model.last_push)
@@ -544,6 +557,7 @@ class ProjectPane(QWidget):
             self._say(message)
             for button in self._buttons():
                 button.setEnabled(False)
+            self.revert_button.setEnabled(False)
         elif self.snapshot is not None:
             self._show(self.snapshot)
 
@@ -653,6 +667,35 @@ class ProjectPane(QWidget):
         if answer == QMessageBox.Ok:
             self.request_rescue.emit()
 
+    def _revert_clicked(self) -> None:
+        if self.snapshot is not None and self.snapshot.live_open:
+            QMessageBox.information(
+                self,
+                "Close Live first",
+                "Live has this song open. Quit Live WITHOUT saving, then Revert Changes — "
+                "otherwise Live would save your changes again.",
+            )
+            return
+        diff = self.snapshot.status.diff if self.snapshot else None
+        if diff is None or not diff.has_changes:
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setText("Revert to the version you are on?")
+        box.setInformativeText(
+            f"Undoes {len(diff.modified)} changed, {len(diff.deleted)} removed and "
+            f"{len(diff.added)} new file(s). Nothing is pushed or shared, and nothing is "
+            "deleted for good: your changes go to the trash folder."
+        )
+        remove_new = QCheckBox("Also remove new files (recordings, new sets)")
+        remove_new.setChecked(True)
+        box.setCheckBox(remove_new)
+        revert = box.addButton("Revert", QMessageBox.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is revert:
+            self.request_revert.emit(remove_new.isChecked())
+
     def _pull_clicked(self) -> None:
         state = self.snapshot.status.state if self.snapshot else ""
         if state != "push_blocked":
@@ -731,6 +774,11 @@ class ProjectPane(QWidget):
             if self._open_after_pull:
                 self._open_after_pull = False
                 self.request_open_live.emit()
+        elif name == "revert":
+            if result.trash is None:
+                self._say("Nothing to revert.", 8000)
+            else:
+                self._say(f"Back to v{result.version}. Your changes are in {result.trash}.", 20000)
         elif name == "catch_up":
             self._say(f"Caught up to v{result.pulled.to_version}.", 15000)
             QMessageBox.information(self, "You are caught up", describe_catch_up(result))

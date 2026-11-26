@@ -67,6 +67,14 @@ class PullResult:
 
 
 @dataclass
+class RevertResult:
+    version: int
+    restored: list[str]
+    removed: list[str]
+    trash: Path | None
+
+
+@dataclass
 class Status:
     state: str
     local_version: int
@@ -1383,6 +1391,38 @@ class Repository:
         return Path(primary)
 
     # --- local safety ---------------------------------------------------
+
+    def revert(self, *, remove_new: bool = True) -> RevertResult:
+        """Undo everything done here since the version this copy is on.
+
+        Local only: nothing is pushed and the shared song is untouched. Changed or
+        deleted files come back as that version had them; new files go away when
+        `remove_new`. Everything replaced goes to the trash folder first.
+        """
+        diff = self.review()
+        redo = sorted(diff.modified + diff.deleted)
+        gone = sorted(diff.added) if remove_new else []
+        if not redo and not gone:
+            return RevertResult(self.base_version, [], [], None)
+        base = self.base_files()
+        entries = {path: base[path] for path in redo}
+        shows = getattr(self.storage, "shows", lambda entry: False)
+        present = self.storage.existing_objects({e.sha256 for e in entries.values()})
+        missing = [p for p, e in entries.items() if e.sha256 not in present and not shows(e)]
+        if missing:
+            raise FileNotFoundError(
+                "These files of the shared version are not available any more, so nothing was "
+                "changed: " + ", ".join(missing[:3]) + (" and more" if len(missing) > 3 else "")
+            )
+        trash = self._new_trash_folder()
+        for path in redo + gone:
+            self._to_trash(self.project_root / path, trash)
+        for path, entry in entries.items():
+            local = self.project_root / path
+            self.storage.download_object(entry.sha256, local)
+            self.hash_cache.remember(local, entry.sha256)
+            self._for_this_computer(local, entry)
+        return RevertResult(self.base_version, redo, gone, trash)
 
     def changes_a_pull_would_replace(self, target: Manifest) -> list[str]:
         """Files edited here since the last sync that the new version also changes.
