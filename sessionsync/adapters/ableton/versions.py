@@ -55,6 +55,8 @@ RENAMES = {
         "AutoColorPickerForReturnAndMainTracks": "AutoColorPickerForReturnAndMasterTracks",
     },
 }
+# Routing targets name the main mix; Live 12 calls it "Main" where Live 11 says "Master".
+MAIN_ROUTING = {"AudioOut/Main": "AudioOut/Master", "Main": "Master"}
 # Renamed in some places only: applied where the target version has the other name.
 SOFT_RENAMES = {"Color": "ColorIndex", "ColorIndex": "Color"}
 
@@ -145,6 +147,24 @@ def installed_lives() -> dict[int, list[Path]]:
         except OSError:
             continue
     return dict(found)
+
+
+def install_version(app: Path) -> tuple:
+    """Sort key for one Live install: its real version, so "Live 11 Standard Old"
+    (11.1.5) is never picked over "Live 11 Standard New" (11.3.13) by name."""
+    text = ""
+    if sys.platform == "darwin":
+        try:
+            import plistlib
+
+            with (app / "Contents" / "Info.plist").open("rb") as fh:
+                text = str(plistlib.load(fh).get("CFBundleShortVersionString", ""))
+        except (OSError, ValueError):
+            pass
+    nums = tuple(int(n) for n in re.findall(r"\d+", text.split(" ")[0])) if text else ()
+    if not nums:
+        nums = tuple(int(n) for n in re.findall(r"\d+", app.name))
+    return nums, app.name
 
 
 def my_live_major() -> int | None:
@@ -368,6 +388,7 @@ def convert(data: bytes, to_major: int, schema: Schema | None = None) -> Convert
     if schema is None:
         raise ConversionError(f"Session Sync does not know Live {to_major}'s set format.")
     lost = _convert_tree(root, schema, from_major, to_major)
+    fix_routing_names(root, to_major)
     return Converted(_serialize(root), from_major, to_major, lost)
 
 
@@ -569,6 +590,23 @@ def localize(data: bytes, set_path: Path, project_root: Path, *, windows: bool |
             path.set("Value", joined)
             changed = True
     return _serialize(root) if changed else data
+
+
+def fix_routing_names(root: ET.Element, major: int) -> bool:
+    """Make the main-mix routing text match what Live `major` calls it. A track
+    routed to a name its Live does not know plays out of nothing."""
+    to_new = major >= 12
+    table = {v: k for k, v in MAIN_ROUTING.items()} if to_new else MAIN_ROUTING
+    changed = False
+    for routing in root.iter():
+        if not routing.tag.endswith("OutputRouting"):
+            continue
+        for tag in ("Target", "UpperDisplayString"):
+            e = routing.find(tag)
+            if e is not None and e.get("Value") in table:
+                e.set("Value", table[e.get("Value")])
+                changed = True
+    return changed
 
 
 def lost_features(data: bytes, to_major: int) -> list[str]:

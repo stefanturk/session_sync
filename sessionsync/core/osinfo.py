@@ -51,7 +51,7 @@ def open_in_live(path: Path) -> None:
     from sessionsync.adapters.ableton import versions
 
     major = versions.my_live_major()
-    installs = sorted(versions.installed_lives().get(major, []), key=lambda p: p.name) if major else []
+    installs = sorted(versions.installed_lives().get(major, []), key=versions.install_version) if major else []
     try:
         if installs and IS_MAC:
             subprocess.run(["open", "-a", str(installs[-1]), str(path)], check=False)

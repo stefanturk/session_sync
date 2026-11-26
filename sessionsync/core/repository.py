@@ -951,6 +951,20 @@ class Repository:
                 self._for_this_computer(old_path, entry)
         self._known_cache = None
 
+    def _note_routing(self, path: Path) -> None:
+        """Remember this computer's mixer routing from a top-level Live Set about to be
+        replaced, so the set that replaces it can keep it (see adapters/ableton/routing.py)."""
+        from sessionsync.adapters.ableton import routing
+
+        if not path.name.lower().endswith(".als") or path.parent != self.project_root:
+            return
+        try:
+            noted = routing.extract(path.read_bytes())
+        except OSError:
+            return
+        if noted:
+            self.state._set("routing_profile", {**(self.state._get("routing_profile") or {}), **noted})
+
     def _for_this_computer(self, local: Path, entry: FileEntry) -> None:
         """A set just pulled: in this computer's Live version, with its samples
         found on this computer. The shared version stays the one recorded."""
@@ -972,6 +986,10 @@ class Repository:
             out = versions.localize(out, local, self.project_root)
         except versions.ConversionError:
             pass
+        try:
+            out = self._own_routing(out)
+        except versions.ConversionError:
+            pass
         if out == data:
             return
         temp = local.with_name(local.name + ".converting")
@@ -980,6 +998,18 @@ class Repository:
         sha = hashlib.sha256(out).hexdigest()
         self.hash_cache.remember(local, sha)
         self.state.add_twin(entry.sha256, sha)
+
+    def _own_routing(self, data: bytes) -> bytes:
+        """A pulled set with the main-mix names this Live knows and this computer's own
+        inputs and hardware outputs, not whoever pushed it."""
+        from sessionsync.adapters.ableton import routing, versions
+
+        major = versions.live_major(data)
+        if major:
+            root = versions._parse(data)
+            if versions.fix_routing_names(root, major):
+                data = versions._serialize(root)
+        return routing.apply(data, self.state._get("routing_profile") or {})
 
     def _consolidated_files(self, plan, scratch: Path) -> tuple[dict[str, FileEntry], dict[str, Path]]:
         files = self._file_map(plan.files)
@@ -994,6 +1024,8 @@ class Repository:
         return self._as_shared(files), sources
 
     def _publish(self, files, sources, plan, note, remote_version) -> PushResult:
+        for local_set in self.project_root.glob("*.als"):
+            self._note_routing(local_set)
         diff = diff_file_maps(self.base_files(), files)
         if not diff.has_changes:
             raise NothingToPushError("Nothing has changed since your last push.")
@@ -1378,6 +1410,7 @@ class Repository:
         """Never delete in place — keep a copy the user can recover."""
         if not path.exists():
             return
+        self._note_routing(path)
         dest = trash / path.relative_to(self.project_root)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(path), str(dest))

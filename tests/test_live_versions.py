@@ -265,3 +265,19 @@ def test_a_push_says_what_the_songs_live_cannot_hold(song, monkeypatch):
     as_bob(monkeypatch)
     (bob.project_root / "My Song.als").write_bytes(live12("tuned"))
     assert bob.lost_in_push() == {"My Song.als": ["a tuning system"]}
+
+
+def test_newest_install_wins_over_name_order(tmp_path):
+    """Two Live 11 apps: "Standard Old" sorts after "Standard New" by name, but 11.3.13 is newer."""
+    import plistlib
+    import sys
+
+    from sessionsync.adapters.ableton import versions
+
+    if sys.platform != "darwin":
+        return
+    for name, ver in (("Ableton Live 11 Standard New.app", "11.3.13"), ("Ableton Live 11 Standard Old.app", "11.1.5")):
+        (tmp_path / name / "Contents").mkdir(parents=True)
+        (tmp_path / name / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": ver + " (x)"}))
+    best = sorted(tmp_path.glob("*.app"), key=versions.install_version)[-1]
+    assert best.name == "Ableton Live 11 Standard New.app"
