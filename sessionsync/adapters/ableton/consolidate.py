@@ -58,6 +58,9 @@ _VALUE_RE = {
 }
 
 _LIVE10_DIR_RE = re.compile(rb'<RelativePathElement[^>]*?Dir="([^"]*)"')
+# Only the folders inside <RelativePath>: Live 10 also writes the file's whole absolute path as
+# <SearchHint><PathHint> elements of the same kind, and those must not be mixed in.
+_LIVE10_RELPATH_RE = re.compile(rb"<RelativePath>(.*?)</RelativePath>", re.S)
 _LIVE10_NAME_RE = re.compile(rb'<Name Value="([^"]*)"')
 
 PROJECT_RELATIVE = "3"  # RelativePathType: relative to the project folder
@@ -293,7 +296,11 @@ def _references(live_set: LiveSet) -> list[Reference]:
     for block in _FILE_REF_RE.finditer(xml):
         chunk = block.group(0)
         if live10:  # folders as elements plus the file's name; no plain path
-            dirs = [_unescape(d.decode("utf-8", "replace")) for d in _LIVE10_DIR_RE.findall(chunk)]
+            inside = _LIVE10_RELPATH_RE.search(chunk)
+            dirs = [
+                _unescape(d.decode("utf-8", "replace"))
+                for d in _LIVE10_DIR_RE.findall(inside.group(1) if inside else b"")
+            ]
             file_name = _LIVE10_NAME_RE.search(chunk)
             name10 = _unescape(file_name.group(1).decode("utf-8", "replace")) if file_name else ""
             relative = "/".join(dirs + [name10]) if name10 and b'HasRelativePath Value="true"' in chunk else ""
