@@ -67,6 +67,14 @@ class Hub:
     # --- looking ---------------------------------------------------------
 
     def songs(self) -> list[HubSong]:
+        # A folder Drive cannot read yet (offline, still signing in, timing out) has no songs for
+        # now. It must never stop the app from starting: the next scan tries again.
+        try:
+            return self._songs()
+        except OSError:
+            return []
+
+    def _songs(self) -> list[HubSong]:
         if not self.path.is_dir():
             return []
         if self.single_song:
@@ -74,18 +82,24 @@ class Hub:
         adapter = AbletonAdapter()
         found = []
         for folder in sorted(self.path.iterdir(), key=lambda p: p.name.lower()):
-            if folder.name.startswith(".") or not folder.is_dir() or folder.name in NOT_SONGS:
-                continue
-            if MasterFolderStorage.looks_like_master(folder):
-                found.append(self._shared_song(folder))
-            elif adapter.detect_project(folder):
-                found.append(HubSong(name=folder.name, path=folder, kind="ready"))
+            try:
+                if folder.name.startswith(".") or not folder.is_dir() or folder.name in NOT_SONGS:
+                    continue
+                if MasterFolderStorage.looks_like_master(folder):
+                    found.append(self._shared_song(folder))
+                elif adapter.detect_project(folder):
+                    found.append(HubSong(name=folder.name, path=folder, kind="ready"))
+            except OSError:
+                continue  # this one song is not readable yet; the rest still list
         return found
 
     @staticmethod
     def _shared_song(folder: Path) -> HubSong:
         storage = MasterFolderStorage(folder)
-        versions = storage.list_versions()
+        try:
+            versions = storage.list_versions()
+        except OSError:
+            versions = []
         song = HubSong(name=folder.name, path=folder, latest_version=versions[-1] if versions else 0)
         try:
             song.people = storage.list_sessions()
