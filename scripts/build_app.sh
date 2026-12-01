@@ -31,6 +31,21 @@ if [ ! -x "$python" ] && [ -x "$engine_py" ] \
     && "$engine_py" -m pip install --quiet --prefer-binary -e ".[package]" >/dev/null 2>&1; then
     python="$engine_py"
 fi
+
+# Never build an app that cannot start. A bundle made from an interpreter without PySide6 builds
+# "successfully" and then dies on launch with "No module named PySide6" - the failure the build
+# should have reported. Try once more with the pip output visible, then stop with the reason.
+if [ -x "$python" ] && ! "$python" -c "import PySide6.QtWidgets" >/dev/null 2>&1; then
+    echo "PySide6 is not installed for $python - installing it…" >&2
+    "$python" -m pip install --prefer-binary -e ".[package]" >&2 || true
+    if ! "$python" -c "import PySide6.QtWidgets" >/dev/null 2>&1; then
+        echo >&2
+        echo "Cannot build: PySide6 (the window toolkit) will not install or load here." >&2
+        echo "  Python: $("$python" -V 2>&1)   macOS: $(sw_vers -productVersion 2>/dev/null)   CPU: $(uname -m)" >&2
+        echo "  PySide6 needs macOS 12 or newer and Python 3.12+. See the pip error above." >&2
+        exit 1
+    fi
+fi
 if [ ! -x "$python" ]; then
     echo "No interpreter at $python — create the venv first:" >&2
     echo "    python3.12 -m venv .venv && .venv/bin/pip install -e '.[package]'" >&2
